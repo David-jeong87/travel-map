@@ -1,0 +1,615 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#1f5f5b">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>여행 지도 노트</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+/* 레이아웃: 휴대폰은 위 지도 + 아래 목록 시트, 넓은 화면은 왼쪽 목록 + 오른쪽 지도 */
+:root{
+  --bg:#f6f7f5; --panel:#ffffff; --fg:#1d2320; --muted:#66706b; --line:#dde2de;
+  --accent:#1f5f5b; --accent-ink:#ffffff; --soft:#e8f0ee;
+  --food:#d9534f; --stay:#3a66c4; --sight:#2b8a57; --etc:#8a63b8;
+  --font:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR","Segoe UI",sans-serif;
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#121614; --panel:#1b201e; --fg:#e7ece9; --muted:#9aa5a0; --line:#2d3532;
+  --accent:#5fb3a8; --accent-ink:#0d1211; --soft:#22302d; color-scheme:dark;
+}}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{font:15px/1.5 var(--font);background:var(--bg);color:var(--fg);-webkit-text-size-adjust:100%}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+.app{height:100%;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;grid-template-areas:"top" "map" "sheet"}
+header{grid-area:top;display:flex;gap:8px;align-items:center;
+  padding:calc(8px + env(safe-area-inset-top,0px)) max(12px,env(safe-area-inset-right,0px)) 8px max(12px,env(safe-area-inset-left,0px));
+  background:var(--panel);border-bottom:1px solid var(--line);z-index:500}
+header h1{font-size:16px;margin:0;white-space:nowrap;color:var(--accent)}
+#tripSel{flex:1;min-width:0;padding:7px 8px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+.iconbtn{border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:7px 10px;white-space:nowrap}
+.primary{background:var(--accent);color:var(--accent-ink);border:0;border-radius:8px;padding:8px 14px;font-weight:600}
+#map{grid-area:map;min-height:0;z-index:1}
+.sheet{grid-area:sheet;background:var(--panel);border-top:1px solid var(--line);height:42vh;display:flex;flex-direction:column;
+  padding-bottom:env(safe-area-inset-bottom,0px);transition:height .2s}
+.sheet.big{height:72vh}
+.grip{display:flex;justify-content:center;padding:6px 0 2px;border:0;background:none;width:100%}
+.grip span{width:40px;height:4px;border-radius:2px;background:var(--line)}
+.filters{display:flex;gap:6px;padding:4px max(12px,env(safe-area-inset-left,0px)) 8px;overflow-x:auto;flex-shrink:0}
+.chip{border:1px solid var(--line);background:var(--bg);border-radius:999px;padding:4px 12px;white-space:nowrap;font-size:14px}
+.chip[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.chip .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:5px;vertical-align:1px}
+#list{list-style:none;margin:0;padding:0 0 12px;overflow-y:auto;flex:1}
+#list li{display:flex;gap:10px;align-items:flex-start;padding:10px max(12px,env(safe-area-inset-left,0px));border-top:1px solid var(--line);cursor:pointer}
+#list li:active{background:var(--soft)}
+#list li.done .nm{text-decoration:line-through;color:var(--muted)}
+.badge{flex-shrink:0;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;color:#fff;font-size:13px;font-weight:700}
+.li-body{min-width:0;flex:1}
+.nm{font-weight:600}
+.sub{color:var(--muted);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dist{flex-shrink:0;font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}
+.empty{padding:24px 16px;color:var(--muted);text-align:center}
+@media (min-width:900px){
+  .app{grid-template-columns:380px minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);grid-template-areas:"top top" "sheet map"}
+  .sheet,.sheet.big{height:auto;border-top:0;border-right:1px solid var(--line)}
+  .grip{display:none}
+}
+/* 지도 핀 */
+.pin{width:30px;height:30px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);display:grid;place-items:center;
+  border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.35)}
+.pin b{transform:rotate(45deg);color:#fff;font:700 13px var(--font)}
+.pin.done{opacity:.55}
+.me{width:16px;height:16px;border-radius:50%;background:#2f80ed;border:3px solid #fff;box-shadow:0 0 0 6px rgba(47,128,237,.25)}
+/* 상세 / 대화상자 */
+dialog{border:0;border-radius:14px;padding:0;width:min(560px,calc(100% - 24px));max-height:calc(100% - 24px);background:var(--panel);color:var(--fg)}
+dialog::backdrop{background:rgba(0,0,0,.45)}
+.dlg{padding:16px;display:flex;flex-direction:column;gap:12px}
+.dlg h2{margin:0;font-size:18px}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+.row>*{flex:1 1 auto}
+label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
+input,select,textarea{border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--bg);width:100%}
+textarea{resize:vertical}
+.hint{font-size:13px;color:var(--muted);margin:0}
+.cands{list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:8px;max-height:200px;overflow-y:auto}
+.cands li{padding:8px 10px;border-top:1px solid var(--line);cursor:pointer;font-size:14px}
+.cands li:first-child{border-top:0}
+.cands li:hover,.cands li.sel{background:var(--soft)}
+.cands small{color:var(--muted)}
+.pos{font-size:13px;padding:8px 10px;border-radius:8px;background:var(--soft)}
+.actions{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+.ghost{border:1px solid var(--line);background:transparent;border-radius:8px;padding:8px 14px}
+.danger{color:var(--food)}
+.nav{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.nav a{display:block;text-align:center;padding:10px 4px;border-radius:10px;text-decoration:none;font-weight:600;font-size:14px;border:1px solid var(--line);color:var(--fg)}
+.nav a.first{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:14px;margin:0}
+.kv dt{color:var(--muted)}
+.kv dd{margin:0;word-break:break-all;white-space:pre-wrap}
+.toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--fg);color:var(--bg);
+  padding:10px 16px;border-radius:10px;z-index:3000;font-size:14px;max-width:90%;text-align:center}
+.pickbar{position:fixed;left:12px;right:12px;bottom:calc(16px + env(safe-area-inset-bottom,0px));z-index:2000;background:var(--panel);border:1px solid var(--line);
+  border-radius:12px;padding:12px;display:flex;gap:8px;align-items:center;box-shadow:0 4px 16px rgba(0,0,0,.2)}
+.pickbar p{margin:0;flex:1;font-size:14px}
+.menu{display:flex;flex-direction:column;gap:6px}
+.menu button{text-align:left;border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:10px 12px}
+.banner{background:var(--soft);padding:10px max(12px,env(safe-area-inset-left,0px));display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:14px;border-bottom:1px solid var(--line)}
+.banner p{margin:0;flex:1 1 200px}
+.leaflet-popup-content{font:14px/1.4 var(--font)}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>여행 지도</h1>
+    <select id="tripSel" aria-label="여행 선택"></select>
+    <button class="iconbtn" id="menuBtn" aria-label="메뉴">☰</button>
+    <button class="primary" id="addBtn">+ 장소</button>
+  </header>
+  <div id="map"></div>
+  <section class="sheet" id="sheet">
+    <div id="importBanner" hidden></div>
+    <button class="grip" id="grip" aria-label="목록 크게/작게"><span></span></button>
+    <div class="filters" id="filters"></div>
+    <ul id="list"></ul>
+  </section>
+</div>
+
+<!-- 장소 상세 -->
+<dialog id="detailDlg"><div class="dlg" id="detailBody"></div></dialog>
+
+<!-- 장소 추가/수정 -->
+<dialog id="editDlg">
+  <form class="dlg" id="editForm" method="dialog">
+    <h2 id="editTitle">장소 추가</h2>
+    <label>네이버·카카오·구글 지도에서 ‘공유 → 복사’한 내용을 붙여넣으세요
+      <textarea id="paste" rows="3" placeholder="[네이버 지도]&#10;명동교자 본점&#10;서울 중구 명동10길 29&#10;https://naver.me/..."></textarea>
+    </label>
+    <div class="actions" style="justify-content:flex-start">
+      <button type="button" class="ghost" id="parseBtn">붙여넣은 내용 읽기</button>
+    </div>
+    <div class="row">
+      <label style="flex:2 1 180px">이름<input id="fName" required></label>
+      <label style="flex:1 1 100px">종류<select id="fCat"></select></label>
+    </div>
+    <label>주소<input id="fAddr" placeholder="주소 또는 지역"></label>
+    <div class="actions" style="justify-content:flex-start">
+      <button type="button" class="ghost" id="findBtn">🔍 위치 찾기</button>
+      <button type="button" class="ghost" id="pickBtn">📍 지도에서 직접 찍기</button>
+    </div>
+    <p class="hint" id="findMsg"></p>
+    <ul class="cands" id="cands" hidden></ul>
+    <div class="pos" id="posInfo">위치가 아직 정해지지 않았어요.</div>
+    <label>메모 (영업시간, 추천 메뉴, 예약 번호 등)<textarea id="fMemo" rows="3"></textarea></label>
+    <label>원본 링크<input id="fLink" inputmode="url" placeholder="https://"></label>
+    <div class="actions">
+      <button type="button" class="ghost" id="cancelEdit">취소</button>
+      <button type="submit" class="primary" id="saveEdit">저장</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- 메뉴 -->
+<dialog id="menuDlg"><div class="dlg">
+  <h2>여행 관리</h2>
+  <div class="menu">
+    <button id="mNew">새 여행 만들기</button>
+    <button id="mRename">이 여행 이름 바꾸기</button>
+    <button id="mShare">휴대폰으로 보낼 링크 복사 (이 여행)</button>
+    <button id="mExport">모든 여행 파일로 저장 (백업)</button>
+    <button id="mImport">파일에서 불러오기</button>
+    <button id="mDelete" class="danger">이 여행 삭제</button>
+  </div>
+  <input type="file" id="importFile" accept=".json,application/json" hidden>
+  <div class="actions"><button class="ghost" id="mClose">닫기</button></div>
+</div></dialog>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/lz-string/1.5.0/lz-string.min.js"></script>
+<script>
+"use strict";
+const $ = s => document.querySelector(s);
+const CATS = {
+  food:{label:"맛집",short:"맛",color:"var(--food)",hex:"#d9534f"},
+  stay:{label:"숙소",short:"숙",color:"var(--stay)",hex:"#3a66c4"},
+  sight:{label:"볼거리",short:"볼",color:"var(--sight)",hex:"#2b8a57"},
+  etc:{label:"기타",short:"기",color:"var(--etc)",hex:"#8a63b8"},
+};
+const KEY = "travel-map-v1";
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,7);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const safeUrl = u => /^https?:\/\//i.test(u || "") ? u : "";
+
+/* ---------- 데이터 ---------- */
+function sampleData(){
+  const b = uid(), o = uid();
+  return {current:b, trips:[
+    {id:b,name:"예시: 부산 1박 2일",places:[
+      {id:uid(),name:"해운대해수욕장",cat:"sight",address:"부산 해운대구 우동",lat:35.1587,lng:129.1604,memo:"예시 데이터예요. ☰ 메뉴에서 이 여행을 통째로 지울 수 있어요.",link:"",visited:false},
+      {id:uid(),name:"광안리해수욕장",cat:"sight",address:"부산 수영구 광안동",lat:35.1532,lng:129.1186,memo:"밤에 광안대교 야경",link:"",visited:false},
+      {id:uid(),name:"감천문화마을",cat:"sight",address:"부산 사하구 감천동",lat:35.0975,lng:129.0106,memo:"",link:"",visited:true},
+      {id:uid(),name:"자갈치시장",cat:"food",address:"부산 중구 남포동4가",lat:35.0966,lng:129.0306,memo:"2층 회센터에서 식사",link:"",visited:false},
+      {id:uid(),name:"해운대 숙소(예시)",cat:"stay",address:"부산 해운대구 중동",lat:35.1631,lng:129.1636,memo:"체크인 15:00",link:"",visited:false},
+    ]},
+    {id:o,name:"예시: 오사카",places:[
+      {id:uid(),name:"도톤보리",cat:"food",address:"Dotonbori, Chuo Ward, Osaka",lat:34.6687,lng:135.5013,memo:"해외도 똑같이 쓸 수 있어요",link:"",visited:false},
+      {id:uid(),name:"오사카성",cat:"sight",address:"Osakajo, Chuo Ward, Osaka",lat:34.6873,lng:135.5262,memo:"",link:"",visited:false},
+    ]},
+  ]};
+}
+function load(){
+  try{ const d = JSON.parse(localStorage.getItem(KEY)); if(d && Array.isArray(d.trips) && d.trips.length) return d; }catch(e){}
+  return sampleData();
+}
+let state = load();
+function save(){ try{ localStorage.setItem(KEY, JSON.stringify(state)); }catch(e){ toast("이 브라우저에 저장하지 못했어요. 파일로 백업해 두세요."); } }
+const trip = () => state.trips.find(t => t.id === state.current) || state.trips[0];
+let filter = "all";
+
+/* ---------- 지도 ---------- */
+const map = L.map("map",{zoomControl:false}).setView([36.5,127.8],7);
+L.control.zoom({position:"topright"}).addTo(map);
+L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,
+  attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(map);
+const layer = L.layerGroup().addTo(map);
+const markers = {};
+let me = null, meMarker = null, watchId = null;
+
+const LocateCtl = L.Control.extend({options:{position:"topright"},onAdd(){
+  const b = L.DomUtil.create("button","iconbtn"); b.textContent = "◎ 내 위치"; b.style.background = "var(--panel)";
+  L.DomEvent.on(b,"click",e => { L.DomEvent.stop(e); locate(); }); return b; }});
+map.addControl(new LocateCtl());
+
+function locate(){
+  if(!navigator.geolocation){ toast("이 브라우저는 위치를 지원하지 않아요."); return; }
+  if(watchId !== null){ if(me) map.setView([me.lat,me.lng],15); return; }
+  toast("현재 위치를 찾는 중…");
+  let first = true;
+  watchId = navigator.geolocation.watchPosition(p => {
+    me = {lat:p.coords.latitude,lng:p.coords.longitude};
+    if(!meMarker) meMarker = L.marker([me.lat,me.lng],{icon:L.divIcon({className:"",html:'<div class="me"></div>',iconSize:[16,16]}),interactive:false,zIndexOffset:1000}).addTo(map);
+    else meMarker.setLatLng([me.lat,me.lng]);
+    if(first){ map.setView([me.lat,me.lng],15); first = false; }
+    renderList();
+  }, err => { watchId = null; toast(err.code === 1 ? "위치 권한이 거부됐어요. 브라우저 설정에서 허용해 주세요." : "위치를 찾지 못했어요."); },
+  {enableHighAccuracy:true,maximumAge:15000});
+}
+function pinIcon(p){
+  const c = CATS[p.cat] || CATS.etc;
+  return L.divIcon({className:"",iconSize:[30,30],iconAnchor:[15,30],popupAnchor:[0,-28],
+    html:`<div class="pin${p.visited?" done":""}" style="background:${c.hex}"><b>${c.short}</b></div>`});
+}
+
+/* ---------- 거리 ---------- */
+function km(a,b){
+  const R=6371, r=x=>x*Math.PI/180, dLa=r(b.lat-a.lat), dLo=r(b.lng-a.lng);
+  const h=Math.sin(dLa/2)**2+Math.cos(r(a.lat))*Math.cos(r(b.lat))*Math.sin(dLo/2)**2;
+  return 2*R*Math.asin(Math.sqrt(h));
+}
+const fmtKm = d => d < 1 ? Math.round(d*1000)+"m" : (d < 10 ? d.toFixed(1) : Math.round(d))+"km";
+
+/* ---------- 화면 그리기 ---------- */
+function renderTrips(){
+  const sel = $("#tripSel"); sel.innerHTML = "";
+  state.trips.forEach(t => { const o = document.createElement("option"); o.value = t.id; o.textContent = `${t.name} (${t.places.length})`; sel.appendChild(o); });
+  sel.value = trip().id;
+}
+function renderFilters(){
+  const f = $("#filters"); f.innerHTML = "";
+  const t = trip();
+  const mk = (key,label,color) => {
+    const b = document.createElement("button"); b.className = "chip"; b.setAttribute("aria-pressed", filter === key);
+    const n = key === "all" ? t.places.length : key === "todo" ? t.places.filter(p=>!p.visited).length : t.places.filter(p=>p.cat===key).length;
+    b.innerHTML = (color ? `<span class="dot" style="background:${color}"></span>` : "") + esc(label) + ` ${n}`;
+    b.onclick = () => { filter = key; render(); };
+    f.appendChild(b);
+  };
+  mk("all","전체"); Object.entries(CATS).forEach(([k,c]) => mk(k,c.label,c.hex)); mk("todo","안 가본 곳");
+}
+function visible(){
+  const t = trip();
+  let ps = t.places.filter(p => filter==="all" || (filter==="todo" ? !p.visited : p.cat===filter));
+  if(me) ps = ps.slice().sort((a,b) => km(me,a) - km(me,b));
+  return ps;
+}
+function renderList(){
+  const ul = $("#list"); ul.innerHTML = "";
+  const ps = visible();
+  if(!ps.length){ ul.innerHTML = `<li class="empty" style="display:block">아직 장소가 없어요. 위의 <b>+ 장소</b>를 눌러 네이버·카카오 지도에서 복사한 내용을 붙여넣어 보세요.</li>`; return; }
+  ps.forEach(p => {
+    const c = CATS[p.cat] || CATS.etc;
+    const li = document.createElement("li"); if(p.visited) li.className = "done";
+    li.innerHTML = `<span class="badge" style="background:${c.hex}">${c.short}</span>
+      <div class="li-body"><div class="nm"></div><div class="sub"></div></div>${me?`<span class="dist">${fmtKm(km(me,p))}</span>`:""}`;
+    li.querySelector(".nm").textContent = p.name;
+    li.querySelector(".sub").textContent = p.memo || p.address || "";
+    li.onclick = () => { map.setView([p.lat,p.lng], Math.max(map.getZoom(),15)); showDetail(p.id); };
+    ul.appendChild(li);
+  });
+}
+function renderMarkers(fit){
+  layer.clearLayers(); for(const k in markers) delete markers[k];
+  const ps = visible();
+  ps.forEach(p => {
+    const m = L.marker([p.lat,p.lng],{icon:pinIcon(p),title:p.name}).addTo(layer);
+    m.bindTooltip(esc(p.name),{direction:"top",offset:[0,-28]});
+    m.on("click", () => showDetail(p.id));
+    markers[p.id] = m;
+  });
+  if(fit && ps.length){
+    if(ps.length === 1) map.setView([ps[0].lat,ps[0].lng],15,{animate:false});
+    else map.fitBounds(L.latLngBounds(ps.map(p=>[p.lat,p.lng])),{padding:[40,40],maxZoom:16,animate:false});
+  }
+}
+function render(fit){ renderTrips(); renderFilters(); renderList(); renderMarkers(fit); }
+
+/* ---------- 길찾기 링크 ---------- */
+const inKorea = p => p.lat > 33 && p.lat < 39 && p.lng > 124 && p.lng < 132;
+function navLinks(p){
+  const n = encodeURIComponent(p.name);
+  const kakao = {label:"카카오맵", href:`https://map.kakao.com/link/to/${encodeURIComponent(p.name.replace(/,/g," "))},${p.lat},${p.lng}`};
+  const naver = {label:"네이버지도", href: /naver\.(me|com)/.test(p.link||"") ? p.link : `https://map.naver.com/p/search/${n}`};
+  const google = {label:"구글지도", href:`https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}`};
+  return inKorea(p) ? [kakao,naver,google] : [google,kakao,naver];
+}
+
+/* ---------- 상세 ---------- */
+function showDetail(id){
+  const p = trip().places.find(x => x.id === id); if(!p) return;
+  const c = CATS[p.cat] || CATS.etc;
+  const links = navLinks(p);
+  const link = safeUrl(p.link);
+  $("#detailBody").innerHTML = `
+    <div style="display:flex;gap:10px;align-items:center">
+      <span class="badge" style="background:${c.hex}">${c.short}</span>
+      <h2 style="flex:1">${esc(p.name)}</h2>
+    </div>
+    <p class="hint" style="margin-top:-6px">길찾기 (휴대폰에서는 지도 앱으로 열려요)</p>
+    <div class="nav">${links.map((l,i)=>`<a class="${i===0?"first":""}" href="${esc(l.href)}" target="_blank" rel="noopener">${l.label}</a>`).join("")}</div>
+    <dl class="kv">
+      <dt>종류</dt><dd>${c.label}</dd>
+      ${p.address?`<dt>주소</dt><dd>${esc(p.address)} <button class="ghost" style="padding:2px 8px;font-size:12px" id="copyAddr">복사</button></dd>`:""}
+      ${p.memo?`<dt>메모</dt><dd>${esc(p.memo)}</dd>`:""}
+      ${me?`<dt>거리</dt><dd>여기서 ${fmtKm(km(me,p))}</dd>`:""}
+      ${link?`<dt>링크</dt><dd><a href="${esc(link)}" target="_blank" rel="noopener">${esc(link)}</a></dd>`:""}
+    </dl>
+    <label style="flex-direction:row;align-items:center;gap:8px;color:var(--fg);font-size:15px">
+      <input type="checkbox" id="dVisited" style="width:auto" ${p.visited?"checked":""}> 다녀왔어요</label>
+    <div class="actions">
+      <button class="ghost danger" id="dDel">삭제</button>
+      <button class="ghost" id="dEdit">수정</button>
+      <button class="primary" id="dClose">닫기</button>
+    </div>`;
+  const dlg = $("#detailDlg");
+  $("#dClose").onclick = () => dlg.close();
+  $("#dEdit").onclick = () => { dlg.close(); openEdit(p.id); };
+  $("#dDel").onclick = () => { if(confirm(`'${p.name}'을(를) 삭제할까요?`)){ trip().places = trip().places.filter(x=>x.id!==p.id); save(); dlg.close(); render(); } };
+  $("#dVisited").onchange = e => { p.visited = e.target.checked; save(); render(); };
+  const ca = $("#copyAddr"); if(ca) ca.onclick = () => copy(p.address, "주소를 복사했어요.");
+  dlg.showModal();
+}
+
+/* ---------- 공유 문구 읽기 ---------- */
+function guessCat(t){
+  if(/호텔|모텔|숙소|게스트|하우스|펜션|리조트|호스텔|료칸|민박|스테이|hotel|hostel|inn\b|resort|ryokan|airbnb/i.test(t)) return "stay";
+  if(/식당|맛집|카페|커피|베이커리|빵|레스토랑|국밥|라멘|라면|스시|초밥|고기|구이|횟집|회센터|분식|치킨|피자|버거|주점|이자카야|포차|bar\b|cafe|coffee|restaurant|bakery|ramen|sushi|food|bistro|pub\b/i.test(t)) return "food";
+  if(/관광|박물관|미술관|공원|해수욕장|해변|전망대|타워|궁|성|사찰|절|마을|시장|폭포|산\b|museum|park|temple|shrine|castle|tower|beach|palace/i.test(t)) return "sight";
+  return null; // 모르면 사용자가 고른 값 유지
+}
+function coordsFrom(t){
+  const pats = [
+    /@(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)/,                                  // google .../@lat,lng
+    /[?&](?:q|query|destination|ll|center)=(-?\d{1,2}\.\d+)(?:,|%2C)\s*(-?\d{1,3}\.\d+)/i,
+    /link\/(?:map|to)\/[^,\s]+,(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)/,        // kakao link
+    /[?&]lat=(-?\d{1,2}\.\d+).*?[?&](?:lng|lon)=(-?\d{1,3}\.\d+)/,
+    /(?:^|\s)(-?\d{1,2}\.\d{3,})\s*,\s*(-?\d{1,3}\.\d{3,})(?:\s|$)/,       // "37.56, 126.97"
+  ];
+  for(const re of pats){ const m = t.match(re); if(m){ const lat=+m[1], lng=+m[2]; if(Math.abs(lat)<=90 && Math.abs(lng)<=180) return {lat,lng}; } }
+  return null;
+}
+const looksAddr = s => /(\d|특별시|광역시|시\s|도\s|구\s|군\s|읍|면\s|동\s|로\s|길\s|로\d|길\d|丁目|区|市|町|Street|St\.|Ave|Road|Rd\.|,)/i.test(s+" ");
+function parseShare(text){
+  const urls = text.match(/https?:\/\/[^\s<>"']+/g) || [];
+  let rest = text.replace(/https?:\/\/[^\s<>"']+/g," ")
+    .replace(/\[\s*(네이버\s*지도|NAVER\s*Map|카카오\s*맵|카카오맵|Kakao\s*Map|Google\s*Maps?)\s*\]/gi,"\n")
+    .replace(/(네이버\s*지도|카카오맵|Google\s*Maps)\s*(에서\s*)?(보기|공유)?/gi,"\n");
+  let lines = rest.split(/\n|\s·\s|\s\|\s/).map(s=>s.trim()).filter(Boolean);
+  let name = "", address = "", memo = [];
+  if(lines.length){
+    name = lines[0];
+    const ai = lines.findIndex((l,i)=>i>0 && looksAddr(l));
+    if(ai > 0){ address = lines[ai]; memo = lines.filter((l,i)=>i!==0 && i!==ai); }
+    else if(lines.length > 1){ address = lines[1]; memo = lines.slice(2); }
+  }
+  // 한 줄에 "이름 주소"가 붙은 경우: 시/도 이름이 나오는 곳에서 자르기
+  if(!address){
+    const m = name.match(/^(.+?)\s+((서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충북|충남|전북|전남|경북|경남|제주)\S*\s.+)$/);
+    if(m){ name = m[1]; address = m[2]; }
+  }
+  return {name, address, memo:memo.join("\n"), link:urls[0]||"", coords:coordsFrom(text)};
+}
+
+/* ---------- 위치 검색 (키 없이 전 세계) ---------- */
+const sleep = ms => new Promise(r=>setTimeout(r,ms));
+let lastNom = 0;
+async function nominatim(q){
+  const wait = 1100 - (Date.now()-lastNom); if(wait>0) await sleep(wait); lastNom = Date.now();
+  const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&accept-language=ko,en&q=${encodeURIComponent(q)}`);
+  if(!r.ok) throw new Error("nominatim "+r.status);
+  return (await r.json()).map(x=>({title:x.name||x.display_name.split(",")[0],sub:x.display_name,lat:+x.lat,lng:+x.lon}));
+}
+async function photon(q,bias){
+  const b = bias ? `&lat=${bias.lat}&lon=${bias.lng}` : "";
+  const r = await fetch(`https://photon.komoot.io/api/?limit=5&q=${encodeURIComponent(q)}${b}`);
+  if(!r.ok) throw new Error("photon "+r.status);
+  return (await r.json()).features.map(f=>{const p=f.properties;
+    return {title:p.name||[p.street,p.housenumber].filter(Boolean).join(" "),
+      sub:[p.street&&p.name?p.street:"",p.district,p.city,p.state,p.country].filter(Boolean).join(", "),
+      lat:f.geometry.coordinates[1],lng:f.geometry.coordinates[0]};});
+}
+function addrVariants(a){
+  const clean = a.replace(/\([^)]*\)/g," ").replace(/\s+/g," ").trim();
+  const v = [clean];
+  const noFloor = clean.replace(/\s*(지하)?\s*\d+\s*층.*$/,"").replace(/\s*\d+\s*호.*$/,"").trim();
+  if(noFloor !== clean) v.push(noFloor);
+  const noNum = noFloor.replace(/\s+[\d-]+$/,"").trim();
+  if(noNum !== noFloor) v.push(noNum);
+  return [...new Set(v)].filter(Boolean);
+}
+async function findPlaces(name, address){
+  const out = []; const seen = new Set();
+  const add = (arr,tag) => arr.forEach(x => { const k = x.lat.toFixed(4)+","+x.lng.toFixed(4); if(!seen.has(k)){ seen.add(k); out.push({...x,tag}); } });
+  const region = address ? address.split(/\s+/).slice(0,2).join(" ") : "";
+  if(name){ // 1) 이름 그대로 (해외 장소의 한국어 이름도 잘 찾음)
+    try{ add(await nominatim(name), "이름"); }catch(e){}
+  }
+  try{ // 2) 이름 + 지역 (비슷한 이름 후보)
+    if(name) add(await photon(region ? `${name} ${region}` : name), "이름");
+  }catch(e){}
+  if(address){ // 3) 주소
+    for(const q of addrVariants(address)){
+      try{ const r = await nominatim(q); if(r.length){ add(r, q===addrVariants(address)[0] ? "주소" : "주소(근처)"); break; } }catch(e){ break; }
+    }
+  }
+  return out.slice(0,8);
+}
+
+/* ---------- 추가 / 수정 ---------- */
+let editId = null, draft = null, tempMarker = null;
+const catSel = $("#fCat");
+Object.entries(CATS).forEach(([k,c]) => { const o = document.createElement("option"); o.value=k; o.textContent=c.label; catSel.appendChild(o); });
+
+function setPos(lat,lng,label){
+  draft = {lat,lng};
+  $("#posInfo").textContent = `📍 ${label ? label+" · " : ""}${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+}
+function openEdit(id){
+  editId = id || null; draft = null;
+  const p = id ? trip().places.find(x=>x.id===id) : null;
+  $("#editTitle").textContent = p ? "장소 수정" : "장소 추가";
+  $("#paste").value = "";
+  $("#fName").value = p?.name || ""; $("#fCat").value = p?.cat || "food";
+  $("#fAddr").value = p?.address || ""; $("#fMemo").value = p?.memo || ""; $("#fLink").value = p?.link || "";
+  $("#cands").hidden = true; $("#findMsg").textContent = "";
+  if(p) setPos(p.lat,p.lng,"현재 위치"); else $("#posInfo").textContent = "위치가 아직 정해지지 않았어요.";
+  $("#editDlg").showModal();
+}
+$("#paste").addEventListener("paste", () => setTimeout(doParse, 0));
+$("#parseBtn").onclick = doParse;
+function doParse(){
+  const t = $("#paste").value.trim(); if(!t) return;
+  const r = parseShare(t);
+  if(r.name) $("#fName").value = r.name;
+  if(r.address) $("#fAddr").value = r.address;
+  if(r.memo && !$("#fMemo").value) $("#fMemo").value = r.memo;
+  if(r.link) $("#fLink").value = r.link;
+  const gc = guessCat(t); if(gc) $("#fCat").value = gc;
+  if(r.coords){ setPos(r.coords.lat,r.coords.lng,"링크의 좌표"); $("#findMsg").textContent = "링크에 들어 있던 좌표를 사용했어요."; }
+  else doFind();
+}
+$("#findBtn").onclick = doFind;
+async function doFind(){
+  const name = $("#fName").value.trim(), addr = $("#fAddr").value.trim();
+  if(!name && !addr){ $("#findMsg").textContent = "이름이나 주소를 먼저 넣어 주세요."; return; }
+  const ul = $("#cands"); ul.hidden = true; ul.innerHTML = "";
+  $("#findMsg").textContent = "위치를 찾는 중…";
+  const res = await findPlaces(name, addr);
+  if(!res.length){ $("#findMsg").textContent = "자동으로 찾지 못했어요. ‘지도에서 직접 찍기’로 위치를 정해 주세요."; return; }
+  $("#findMsg").textContent = "맞는 곳을 고르세요. 위치가 조금 다르면 고른 뒤 ‘지도에서 직접 찍기’로 조정할 수 있어요.";
+  res.forEach((r,i) => {
+    const li = document.createElement("li");
+    li.innerHTML = `<b></b> <small></small><br><small></small>`;
+    li.children[0].textContent = r.title || "(이름 없음)";
+    li.children[1].textContent = "· " + r.tag;
+    li.children[3].textContent = r.sub;
+    li.onclick = () => { ul.querySelectorAll("li").forEach(x=>x.classList.remove("sel")); li.classList.add("sel"); setPos(r.lat,r.lng,r.title); };
+    ul.appendChild(li);
+    if(i===0){ li.classList.add("sel"); setPos(r.lat,r.lng,r.title); }
+  });
+  ul.hidden = false;
+}
+$("#pickBtn").onclick = () => {
+  const dlg = $("#editDlg"); dlg.close();
+  const start = draft || (me ? me : map.getCenter());
+  map.setView([start.lat,start.lng], Math.max(map.getZoom(),16));
+  tempMarker = L.marker([start.lat,start.lng],{draggable:true,icon:pinIcon({cat:$("#fCat").value})}).addTo(map);
+  const onClick = e => tempMarker.setLatLng(e.latlng);
+  map.on("click", onClick);
+  const bar = document.createElement("div"); bar.className = "pickbar";
+  bar.innerHTML = `<p>지도를 누르거나 핀을 끌어서 위치를 맞추세요.</p><button class="ghost" id="pkCancel">취소</button><button class="primary" id="pkOk">이 위치로</button>`;
+  document.body.appendChild(bar);
+  const done = ok => {
+    if(ok){ const ll = tempMarker.getLatLng(); setPos(ll.lat,ll.lng,"직접 지정"); }
+    map.off("click", onClick); map.removeLayer(tempMarker); tempMarker = null; bar.remove(); dlg.showModal();
+  };
+  bar.querySelector("#pkOk").onclick = () => done(true);
+  bar.querySelector("#pkCancel").onclick = () => done(false);
+};
+$("#cancelEdit").onclick = () => $("#editDlg").close();
+$("#editForm").addEventListener("submit", e => {
+  e.preventDefault();
+  const name = $("#fName").value.trim();
+  if(!name){ $("#findMsg").textContent = "이름을 넣어 주세요."; return; }
+  if(!draft){ $("#findMsg").textContent = "위치를 먼저 정해 주세요. ‘위치 찾기’나 ‘지도에서 직접 찍기’를 눌러 주세요."; return; }
+  const data = {name,cat:$("#fCat").value,address:$("#fAddr").value.trim(),memo:$("#fMemo").value.trim(),link:$("#fLink").value.trim(),lat:draft.lat,lng:draft.lng};
+  const t = trip();
+  let id = editId;
+  if(editId){ Object.assign(t.places.find(x=>x.id===editId), data); }
+  else { id = uid(); t.places.push({id,visited:false,...data}); }
+  save(); $("#editDlg").close();
+  if(filter !== "all" && filter !== data.cat) filter = "all";
+  render(); map.setView([data.lat,data.lng],16);
+  toast(editId ? "수정했어요." : `'${name}'을(를) 추가했어요.`);
+});
+$("#addBtn").onclick = () => openEdit(null);
+
+/* ---------- 여행 관리 ---------- */
+$("#tripSel").onchange = e => { state.current = e.target.value; filter = "all"; save(); render(true); };
+$("#menuBtn").onclick = () => $("#menuDlg").showModal();
+$("#mClose").onclick = () => $("#menuDlg").close();
+$("#mNew").onclick = () => {
+  const n = prompt("새 여행 이름 (예: 제주 3박 4일)"); if(!n || !n.trim()) return;
+  const t = {id:uid(),name:n.trim(),places:[]}; state.trips.push(t); state.current = t.id; save(); $("#menuDlg").close(); render(); toast("새 여행을 만들었어요. + 장소로 추가하세요.");
+};
+$("#mRename").onclick = () => { const t = trip(); const n = prompt("여행 이름", t.name); if(n && n.trim()){ t.name = n.trim(); save(); render(); } };
+$("#mDelete").onclick = () => {
+  const t = trip();
+  if(!confirm(`'${t.name}' 여행과 장소 ${t.places.length}곳을 삭제할까요? 되돌릴 수 없어요.`)) return;
+  state.trips = state.trips.filter(x=>x.id!==t.id);
+  if(!state.trips.length) state.trips.push({id:uid(),name:"내 여행",places:[]});
+  state.current = state.trips[0].id; save(); $("#menuDlg").close(); render(true);
+};
+$("#mShare").onclick = () => {
+  const t = trip();
+  const data = LZString.compressToEncodedURIComponent(JSON.stringify({v:1,trip:t}));
+  const url = location.origin + location.pathname + "#d=" + data;
+  copy(url, "링크를 복사했어요. 카톡 ‘나와의 채팅’ 등으로 휴대폰에 보내서 여세요.");
+};
+$("#mExport").onclick = () => {
+  const blob = new Blob([JSON.stringify(state,null,2)],{type:"application/json"});
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
+  a.download = `여행지도-백업-${new Date().toISOString().slice(0,10)}.json`; a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href), 5000);
+};
+$("#mImport").onclick = () => $("#importFile").click();
+$("#importFile").onchange = async e => {
+  const f = e.target.files[0]; if(!f) return;
+  try{
+    const d = JSON.parse(await f.text());
+    const trips = Array.isArray(d.trips) ? d.trips : (d.trip ? [d.trip] : null);
+    if(!trips) throw 0;
+    let n = 0; trips.forEach(t => { if(validTrip(t)){ mergeTrip(t); n++; } });
+    save(); $("#menuDlg").close(); render(true); toast(`여행 ${n}개를 불러왔어요.`);
+  }catch(err){ toast("이 파일은 여행 지도 백업 파일이 아니에요."); }
+  e.target.value = "";
+};
+function validTrip(t){ return t && typeof t.name === "string" && Array.isArray(t.places) && t.places.every(p => p && typeof p.name==="string" && isFinite(p.lat) && isFinite(p.lng)); }
+function mergeTrip(t){
+  const clean = {id:t.id||uid(),name:t.name,places:t.places.map(p=>({id:p.id||uid(),name:String(p.name),cat:CATS[p.cat]?p.cat:"etc",address:String(p.address||""),
+    memo:String(p.memo||""),link:String(p.link||""),lat:+p.lat,lng:+p.lng,visited:!!p.visited}))};
+  const i = state.trips.findIndex(x=>x.id===clean.id);
+  if(i>=0) state.trips[i] = clean; else state.trips.push(clean);
+  state.current = clean.id;
+}
+
+/* ---------- 링크로 받은 여행 ---------- */
+function checkHash(){
+  const m = location.hash.match(/^#d=(.+)$/); if(!m) return;
+  let t = null;
+  try{ const d = JSON.parse(LZString.decompressFromEncodedURIComponent(m[1])); t = d && d.trip; }catch(e){}
+  history.replaceState(null,"",location.pathname);
+  if(!validTrip(t)){ toast("링크의 여행 정보를 읽지 못했어요."); return; }
+  const exists = state.trips.some(x=>x.id===t.id);
+  const b = $("#importBanner"); b.className = "banner"; b.hidden = false;
+  b.innerHTML = `<p></p><button class="ghost" id="ibNo">무시</button><button class="primary" id="ibYes">${exists?"최신으로 바꾸기":"가져오기"}</button>`;
+  b.querySelector("p").textContent = `링크에 ‘${t.name}’ 여행(장소 ${t.places.length}곳)이 들어 있어요.`;
+  b.querySelector("#ibNo").onclick = () => { b.hidden = true; };
+  b.querySelector("#ibYes").onclick = () => {
+    // 처음 쓰는 기기라면 예시 여행은 지우고 받은 여행만 남김
+    if(!localStorage.getItem(KEY)) state.trips = [];
+    mergeTrip(t); save(); b.hidden = true; filter = "all"; render(true); toast("여행을 가져왔어요.");
+  };
+}
+
+/* ---------- 기타 ---------- */
+function toast(msg){
+  const t = document.createElement("div"); t.className = "toast"; t.textContent = msg; document.body.appendChild(t);
+  setTimeout(()=>t.remove(), 3200);
+}
+async function copy(text,msg){
+  try{ await navigator.clipboard.writeText(text); toast(msg); }
+  catch(e){ prompt("아래 내용을 길게 눌러 복사하세요.", text); }
+}
+$("#grip").onclick = () => { $("#sheet").classList.toggle("big"); setTimeout(()=>map.invalidateSize(),250); };
+document.querySelectorAll("dialog").forEach(d => d.addEventListener("click", e => { if(e.target === d) d.close(); }));
+window.addEventListener("resize", () => map.invalidateSize());
+
+map.invalidateSize();
+render(true);
+checkHash();
+</script>
+</body>
+</html>
