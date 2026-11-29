@@ -12,7 +12,7 @@
 :root{
   --bg:#f6f7f5; --panel:#ffffff; --fg:#1d2320; --muted:#66706b; --line:#dde2de;
   --accent:#1f5f5b; --accent-ink:#ffffff; --soft:#e8f0ee;
-  --food:#d9534f; --stay:#3a66c4; --sight:#2b8a57; --etc:#8a63b8;
+  --food:#d9534f; --stay:#3a66c4; --sight:#2b8a57; --move:#d98a1c; --etc:#8a63b8;
   --font:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR","Segoe UI",sans-serif;
 }
 @media (prefers-color-scheme:dark){:root{
@@ -176,6 +176,7 @@ const CATS = {
   food:{label:"맛집",short:"맛",color:"var(--food)",hex:"#d9534f"},
   stay:{label:"숙소",short:"숙",color:"var(--stay)",hex:"#3a66c4"},
   sight:{label:"볼거리",short:"볼",color:"var(--sight)",hex:"#2b8a57"},
+  move:{label:"이동",short:"이",color:"var(--move)",hex:"#d98a1c"},
   etc:{label:"기타",short:"기",color:"var(--etc)",hex:"#8a63b8"},
 };
 const KEY = "travel-map-v1";
@@ -357,6 +358,7 @@ function guessCat(t){
   if(/호텔|모텔|숙소|게스트|하우스|펜션|리조트|호스텔|료칸|민박|스테이|hotel|hostel|inn\b|resort|ryokan|airbnb/i.test(t)) return "stay";
   if(/식당|맛집|카페|커피|베이커리|빵|레스토랑|국밥|라멘|라면|스시|초밥|고기|구이|횟집|회센터|분식|치킨|피자|버거|주점|이자카야|포차|bar\b|cafe|coffee|restaurant|bakery|ramen|sushi|food|bistro|pub\b/i.test(t)) return "food";
   if(/관광|박물관|미술관|공원|해수욕장|해변|전망대|타워|궁|성|사찰|절|마을|시장|폭포|산\b|museum|park|temple|shrine|castle|tower|beach|palace/i.test(t)) return "sight";
+  if(/기차역|전철역|지하철역|KTX|SRT|ITX|터미널|정류장|정류소|공항|선착장|여객선|환승|[가-힣]역(\s|$|\d|\()|station|terminal|airport|railway|bus stop/i.test(t)) return "move";
   return null; // 모르면 사용자가 고른 값 유지
 }
 function coordsFrom(t){
@@ -467,6 +469,11 @@ function doParse(){
   if(r.memo && !$("#fMemo").value) $("#fMemo").value = r.memo;
   if(r.link) $("#fLink").value = r.link;
   const gc = guessCat(t); if(gc) $("#fCat").value = gc;
+  if(!r.name && !r.address && !r.coords && r.link){
+    $("#findMsg").textContent = "링크만으로는 장소를 알 수 없어요. 링크는 저장했으니 ‘이름’에 장소 이름을 쓰고 🔍 위치 찾기를 눌러 주세요.";
+    $("#fName").focus();
+    return;
+  }
   if(r.coords){ setPos(r.coords.lat,r.coords.lng,"링크의 좌표"); $("#findMsg").textContent = "링크에 들어 있던 좌표를 사용했어요."; }
   else doFind();
 }
